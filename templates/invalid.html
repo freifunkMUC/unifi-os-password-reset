@@ -1,0 +1,5 @@
+{{template "head" .}}
+<h1>{{.T.title}}</h1>
+<p class="err" role="alert">{{if .Err}}{{.Err}}{{else}}{{.T.invalid_token}}{{end}}</p>
+<p><a href="/">{{.T.newlink}}</a></p>
+{{template "foot" .}}

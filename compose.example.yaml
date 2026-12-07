@@ -1,0 +1,31 @@
+# Example only: adjust image tag, URLs and secret files. Secrets are files, never environment values.
+services:
+  password-reset:
+    image: ghcr.io/freifunkmuc/unifi-os-password-reset:main # better: pin the digest
+    stop_grace_period: 30s
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["127.0.0.1:8080:8080"] # behind a TLS reverse proxy
+    environment:
+      LISTEN: ":8080"
+      LANG: de
+      PUBLIC_URL: https://reset.example.org
+      TRUSTED_PROXIES: 172.16.0.0/12 # the reverse proxy; only it may set X-Forwarded-For
+      UNIFI_URL: https://unifi.example.org
+      UNIFI_USERNAME: svc-password-reset
+      UNIFI_PASSWORD_FILE: /run/secrets/unifi_password
+      UNIFI_CA_FILE: /run/secrets/unifi_ca.pem # only if the server certificate is not publicly trusted
+      SMTP_HOST: mail.example.org
+      SMTP_PORT: "465"
+      SMTP_MODE: tls
+      SMTP_USERNAME: no-reply@example.org
+      SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      SMTP_FROM: no-reply@example.org
+      SMTP_FROM_NAME: Password reset
+    secrets: [unifi_password, smtp_password, unifi_ca.pem]
+secrets:
+  unifi_password: {file: ./secrets/unifi_password}
+  smtp_password: {file: ./secrets/smtp_password}
+  unifi_ca.pem: {file: ./secrets/unifi_ca.pem}

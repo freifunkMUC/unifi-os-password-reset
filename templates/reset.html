@@ -1,0 +1,15 @@
+{{template "head" .}}
+<h1>{{.T.reset_title}}</h1>
+<p>{{printf (index .T "reset_for") .User}}</p>
+{{if .Err}}<p class="err" role="alert">{{.Err}}</p>{{end}}
+<form method="post" action="/reset" autocomplete="off">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="t" value="{{.Token}}">
+<label for="password">{{.T.password}}</label>
+<input id="password" name="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password" autofocus>
+<label for="password2">{{.T.password2}}</label>
+<input id="password2" name="password2" type="password" minlength="12" maxlength="128" required autocomplete="new-password">
+<p class="hint">{{.T.policy}}</p>
+<button type="submit">{{.T.setpw}}</button>
+</form>
+{{template "foot" .}}
