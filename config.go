@@ -19,6 +19,7 @@ type Config struct {
 	UnifiPass     string
 	UnifiCAFile   string
 	UnifiInsecure bool
+	AllowedRoles  []string // role keys or names; empty: any custom role
 
 	SMTPHost     string
 	SMTPPort     int
@@ -121,6 +122,11 @@ func loadConfig() (*Config, error) {
 	add(err)
 	c.UnifiCAFile = getenv("UNIFI_CA_FILE", "")
 	c.UnifiInsecure = getenv("UNIFI_INSECURE_TLS", "") == "true"
+	for _, r := range strings.Split(getenv("ALLOWED_ROLES", ""), ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			c.AllowedRoles = append(c.AllowedRoles, strings.ToLower(r))
+		}
+	}
 	c.SMTPHost = getenv("SMTP_HOST", "")
 	c.SMTPPort, err = envInt("SMTP_PORT", 465)
 	add(err)

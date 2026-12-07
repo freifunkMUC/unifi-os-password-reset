@@ -29,6 +29,7 @@ type fakeUnifi struct {
 	puts      []map[string]any
 	putIDs    []string
 	putStatus int
+	searches  int
 	users     []map[string]any
 }
 
@@ -37,13 +38,17 @@ func newFakeUnifi(t *testing.T) *fakeUnifi {
 	role := func(k string) []any { return []any{map[string]any{"system_key": k}} }
 	f.users = []map[string]any{
 		{"unique_id": "id-alice", "username": "alice", "email": "alice@example.org", "roles": role("custom_site"), "only_local_account": true},
-		{"unique_id": "id-bob", "username": "bob", "roles": role("custom_site")},
+		{"unique_id": "id-bob", "username": "bob", "roles": role("custom_site"), "only_local_account": true},
 		{"unique_id": "id-owner", "username": "root", "email": "root@example.org", "roles": role("owner")},
 		{"unique_id": "id-norole", "username": "norole", "email": "n@example.org"},
-		{"unique_id": "id-svc", "username": "svc", "email": "svc@example.org", "roles": role("custom_svc")},
+		{"unique_id": "id-svc", "username": "svc", "email": "svc@example.org", "roles": role("custom_svc"), "only_local_account": true},
 		{"unique_id": "id-cloud", "username": "cloud", "email": "c@example.org", "roles": role("custom_site"), "only_local_account": false},
-		{"unique_id": "id-flag", "username": "flag", "email": "f@example.org", "roles": role("custom_site"), "is_super_admin": true},
-		{"unique_id": "id-mixed", "username": "mixed", "email": "m@example.org", "roles": append(role("custom_a"), role("viewer")...)},
+		{"unique_id": "id-flag", "username": "flag", "email": "f@example.org", "roles": role("custom_site"), "only_local_account": true, "is_super_admin": true},
+		{"unique_id": "id-mixed", "username": "mixed", "email": "m@example.org", "roles": append(role("custom_a"), role("viewer")...), "only_local_account": true},
+		{"unique_id": "id-nolocal", "username": "nolocal", "email": "nl@example.org", "roles": role("custom_site")},
+		{"unique_id": "id-dup1", "username": "dup", "email": "d1@example.org", "roles": role("custom_site"), "only_local_account": true},
+		{"unique_id": "id-dup2", "username": "DUP", "email": "d2@example.org", "roles": role("custom_site"), "only_local_account": true},
+		{"unique_id": "id-named", "username": "named", "email": "na@example.org", "roles": []any{map[string]any{"system_key": "custom_9", "name": "Site Admin"}}, "only_local_account": true},
 	}
 	mux := http.NewServeMux()
 	auth := func(w http.ResponseWriter, r *http.Request) bool {
@@ -79,6 +84,9 @@ func newFakeUnifi(t *testing.T) *fakeUnifi {
 	})
 	mux.HandleFunc("GET /proxy/users/api/v2/users/search", func(w http.ResponseWriter, r *http.Request) {
 		if auth(w, r) {
+			f.mu.Lock()
+			f.searches++
+			f.mu.Unlock()
 			json.NewEncoder(w).Encode(map[string]any{"code": 1, "data": f.users})
 		}
 	})

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -31,13 +32,25 @@ type User struct {
 // bodies follow what the UniFi OS web UI itself sends (OS 5.1).
 type Unifi struct {
 	base, user, pass string
+	allowed          []string
+	log              *slog.Logger
 	hc               *http.Client
 
 	loginMu sync.Mutex // serializes logins
 	mu      sync.Mutex // guards csrf and selfID
 	csrf    string
 	selfID  string
+
+	cmu    sync.Mutex // guards the user list cache
+	cache  []any
+	cached time.Time
 }
+
+const (
+	userCacheTTL = 60 * time.Second
+	pageSize     = 999
+	maxPages     = 10
+)
 
 var errUnauthorized = errors.New("unifi: unauthorized")
 
@@ -60,7 +73,7 @@ func NewUnifi(c *Config) (*Unifi, error) {
 	jar, _ := cookiejar.New(nil)
 	tr := &http.Transport{TLSClientConfig: tc, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 20 * time.Second,
 		MaxIdleConns: 2, IdleConnTimeout: 60 * time.Second}
-	return &Unifi{base: c.UnifiURL, user: c.UnifiUser, pass: c.UnifiPass,
+	return &Unifi{base: c.UnifiURL, user: c.UnifiUser, pass: c.UnifiPass, allowed: c.AllowedRoles, log: slog.Default(),
 		hc: &http.Client{Jar: jar, Transport: tr, Timeout: 30 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
@@ -219,26 +232,63 @@ func dataOf(m map[string]any) map[string]any {
 	return m
 }
 
-// FindUser looks a user up by username (case-insensitive) and decides eligibility.
-func (u *Unifi) FindUser(ctx context.Context, username string) (*User, error) {
-	m, err := u.do(ctx, "GET", "/proxy/users/api/v2/users/search?page_num=1&page_size=999", nil)
+// users returns the user list (all pages), cached for a minute unless fresh is set.
+func (u *Unifi) users(ctx context.Context, fresh bool) ([]any, error) {
+	u.cmu.Lock()
+	defer u.cmu.Unlock()
+	if !fresh && u.cache != nil && time.Since(u.cached) < userCacheTTL {
+		return u.cache, nil
+	}
+	var all []any
+	seen := map[string]bool{}
+	for page := 1; page <= maxPages; page++ {
+		m, err := u.do(ctx, "GET", fmt.Sprintf("/proxy/users/api/v2/users/search?page_num=%d&page_size=%d", page, pageSize), nil)
+		if err != nil {
+			return nil, err
+		}
+		var list []any
+		switch d := m["data"].(type) {
+		case []any:
+			list = d
+		case map[string]any:
+			if l, ok := d["users"].([]any); ok {
+				list = l
+			} else if l, ok := d["data"].([]any); ok {
+				list = l
+			}
+		}
+		added := 0
+		for _, e := range list {
+			if o, ok := e.(map[string]any); ok {
+				if id := str(o, "unique_id"); id == "" || !seen[id] {
+					seen[id] = true
+					added++
+					all = append(all, e)
+				}
+			}
+		}
+		if len(list) < pageSize || added == 0 {
+			break
+		}
+		if page == maxPages {
+			u.log.Warn("unifi", "event", "user_list_truncated", "pages", maxPages)
+		}
+	}
+	u.cache, u.cached = all, time.Now()
+	return all, nil
+}
+
+// FindUser looks a user up by username (case-insensitive) and decides eligibility. Several
+// case-insensitive matches are ambiguous: the result is found but not eligible.
+func (u *Unifi) FindUser(ctx context.Context, username string, fresh bool) (*User, error) {
+	list, err := u.users(ctx, fresh)
 	if err != nil {
 		return nil, err
-	}
-	var list []any
-	switch d := m["data"].(type) {
-	case []any:
-		list = d
-	case map[string]any:
-		if l, ok := d["users"].([]any); ok {
-			list = l
-		} else if l, ok := d["data"].([]any); ok {
-			list = l
-		}
 	}
 	u.mu.Lock()
 	self := u.selfID
 	u.mu.Unlock()
+	var found *User
 	for _, e := range list {
 		o, ok := e.(map[string]any)
 		if !ok {
@@ -248,16 +298,20 @@ func (u *Unifi) FindUser(ctx context.Context, username string) (*User, error) {
 		if name == "" || !strings.EqualFold(name, username) {
 			continue
 		}
-		return userFrom(o, self, u.user), nil
+		if found != nil {
+			found.Eligible = false
+			return found, nil
+		}
+		found = userFrom(o, self, u.user, u.allowed)
 	}
-	return nil, nil
+	return found, nil
 }
 
 func str(o map[string]any, k string) string { s, _ := o[k].(string); return strings.TrimSpace(s) }
 
 // userFrom maps an API object to a User. The fields marking owner/super admin are not documented, so
 // the rule is conservative: only users with a role list made of custom roles are eligible.
-func userFrom(o map[string]any, selfID, svcName string) *User {
+func userFrom(o map[string]any, selfID, svcName string, allowed []string) *User {
 	u := &User{ID: str(o, "unique_id"), Username: str(o, "username")}
 	u.Email = str(o, "email")
 	if u.Email == "" {
@@ -269,19 +323,20 @@ func userFrom(o map[string]any, selfID, svcName string) *User {
 			u.Eligible = false
 		}
 	}
-	if b, ok := o["only_local_account"].(bool); ok && !b {
-		u.Eligible = false // linked to a cloud account: not ours to reset
+	// Only an explicit only_local_account=true counts as a local account (fail closed otherwise).
+	if b, _ := o["only_local_account"].(bool); !b {
+		u.Eligible = false
 	}
-	if !rolesOK(o) {
+	if !rolesOK(o, allowed) {
 		u.Eligible = false
 	}
 	return u
 }
 
 // rolesOK accepts only users whose role list is present and consists of custom roles
-// (system_key/key "custom_*"). System roles (owner, super admin, viewer ...) and a missing
-// or unreadable role list are refused.
-func rolesOK(o map[string]any) bool {
+// (system_key/key "custom_*"), or, if ALLOWED_ROLES is set, only of those roles. System roles
+// (owner, super admin, viewer ...) and a missing or unreadable role list are refused.
+func rolesOK(o map[string]any, allowed []string) bool {
 	var items []any
 	switch r := o["roles"].(type) {
 	case []any:
@@ -302,16 +357,38 @@ func rolesOK(o map[string]any) bool {
 		if k == "" {
 			k = str(r, "key")
 		}
-		if !strings.HasPrefix(k, "custom_") {
+		if len(allowed) > 0 {
+			if !roleAllowed(r, allowed) {
+				return false
+			}
+		} else if !strings.HasPrefix(k, "custom_") {
 			return false
 		}
 	}
 	return true
 }
 
+// roleAllowed matches a role's key, system key or name against ALLOWED_ROLES (lower case).
+func roleAllowed(r map[string]any, allowed []string) bool {
+	for _, f := range []string{"system_key", "key", "name"} {
+		v := strings.ToLower(str(r, f))
+		for _, a := range allowed {
+			if v != "" && v == a {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validAddr(a string) bool {
-	if a == "" || len(a) > 254 || strings.ContainsAny(a, "\r\n<>,;\" ") {
+	if a == "" || len(a) > 254 || strings.ContainsAny(a, "<>,;\"") {
 		return false
+	}
+	for _, r := range a {
+		if r < 0x21 || r == 0x7f {
+			return false
+		}
 	}
 	at := strings.LastIndex(a, "@")
 	return at > 0 && at < len(a)-3 && strings.Contains(a[at:], ".")

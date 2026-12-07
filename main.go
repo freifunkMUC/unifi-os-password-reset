@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -33,22 +32,32 @@ func main() {
 		log.Error("config", "event", "server_error", "err", err.Error())
 		os.Exit(2)
 	}
+	if len(cfg.TrustedProxies) == 0 {
+		log.Warn("config", "event", "no_trusted_proxies", "hint", "X-Forwarded-For is ignored; behind a reverse proxy every client shares the proxy's rate limit")
+	}
+	if cfg.UnifiInsecure {
+		log.Warn("config", "event", "unifi_tls_verification_disabled", "hint", "prefer UNIFI_CA_FILE")
+	}
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		sc, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		hs.Shutdown(sc)
-	}()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- hs.ListenAndServe() }()
 	log.Info("start", "event", "listening", "addr", cfg.Listen)
-	if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	select {
+	case err := <-serveErr:
 		log.Error("server", "event", "listen_error", "err", err.Error())
 		os.Exit(1)
+	case <-ctx.Done():
 	}
-	srv.Wait()
+	// Order: stop accepting requests and wait for the handlers, then let the jobs finish.
+	sc, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if err := hs.Shutdown(sc); err != nil {
+		log.Warn("server", "event", "shutdown_incomplete")
+	}
+	cancel()
+	srv.Drain(10 * time.Second)
 	log.Info("stop", "event", "stopped")
 }
 

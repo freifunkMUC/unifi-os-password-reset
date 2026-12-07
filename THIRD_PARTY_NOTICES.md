@@ -4,9 +4,44 @@ This project is licensed under the MIT License (see `LICENSE`). It has no third-
 
 | Component | Use | License |
 | --- | --- | --- |
-| Go standard library | compiled into the binary | BSD-3-Clause (https://go.dev/LICENSE) |
-| `gcr.io/distroless/static` (`nonroot`, Debian 12 based) | base of the container image | Apache-2.0 (https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE); the image also contains Debian-derived files under their own licenses |
+| Go standard library | compiled into the binary | BSD-3-Clause (full text below) |
+| `gcr.io/distroless/static` (`static-debian12`, `nonroot`) | base of the container image | Apache-2.0 for the distroless build files (https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE) |
+| Debian packages in that base image: `base-files`, `netbase`, `tzdata`, `ca-certificates` | files in the image (tzdata, CA bundle, `/etc` basics) | their own licenses; the Mozilla CA bundle in `ca-certificates` is MPL-2.0; the texts are in the image under `/usr/share/doc/<package>/copyright` |
+
+The image also contains `/licenses/` with this file, `LICENSE` and the Go license text.
 
 Not affiliated with Ubiquiti Inc. UniFi is a trademark of Ubiquiti Inc.
 
-The same information is shown by the application at `/about`.
+The same summary is shown by the application at `/about`.
+
+## Go (BSD-3-Clause)
+
+```
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

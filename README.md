@@ -27,7 +27,8 @@ Environment variables only. `*_FILE` reads the value from a file (use this for s
 | `TOKEN_TTL` (`15m`) | link lifetime |
 | `RATE_IP_MAX` (20), `RATE_USER_MAX` (3), `RATE_WINDOW` (`15m`) | rate limits per client IP and per username |
 | `MIN_RESPONSE_TIME` (`800ms`) | minimum time of the request form answer, evens out timing |
-| `TRUSTED_PROXIES` | comma-separated IPs/CIDRs allowed to set `X-Forwarded-For` |
+| `TRUSTED_PROXIES` | comma-separated IPs/CIDRs allowed to set `X-Forwarded-For`. **Set this behind a reverse proxy**: if empty, the proxy address is every client's address and all users share one IP rate limit (a warning is logged at start) |
+| `ALLOWED_ROLES` | comma-separated role keys or names; if set, only users whose roles are all listed qualify (default: any `custom_*` role) |
 | `HSTS` | `true` adds `Strict-Transport-Security` |
 
 `/healthz` answers `ok`; `unifi-os-password-reset healthcheck` probes it (for container health checks). See `compose.example.yaml`.
@@ -36,6 +37,8 @@ Environment variables only. `*_FILE` reads the value from a file (use this for s
 
 - **Service account:** create a dedicated local account and give it the least role that may change other users' passwords; do not use an owner account. Keep its password in a secret file. Which role suffices is not documented by Ubiquiti: test with a throwaway user.
 - **Reverse proxy:** terminate TLS in front (the app speaks plain HTTP), set `TRUSTED_PROXIES` to the proxy only, and keep the proxy from caching. The token is part of the URL: do not log query strings there. Do not put the page behind SSO (the users cannot log in, which is the point).
+- **Roles:** a custom role can carry admin rights, so "custom role" is not "harmless". Use `ALLOWED_ROLES` to name exactly the roles whose users may reset their password. Users must be marked `only_local_account` by the API; anything unclear is refused.
+- **Per-username limit:** it counts only requests for resettable accounts (unknown names cannot be locked out by guessing), so someone who knows a valid username can throttle that account's mails. IPv6 clients are limited per /64.
 - Logs are JSON with an event name and a keyed hash of the username; no tokens, passwords or addresses.
 - The UniFi OS users API is undocumented and may change between versions.
 

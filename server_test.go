@@ -60,7 +60,7 @@ func TestEnumerationSameAnswer(t *testing.T) {
 	e := newEnv(t, nil)
 	c := e.client()
 	_, ref := c.request("alice")
-	for _, u := range []string{"nobody", "bob", "root", "norole", "svc", "cloud", "flag", "mixed", "", "a\x00b", strings.Repeat("x", 500)} {
+	for _, u := range []string{"nobody", "bob", "root", "norole", "svc", "cloud", "flag", "mixed", "nolocal", "dup", "", "a\x00b", strings.Repeat("x", 500)} {
 		st, body := c.request(u)
 		if st != 200 || body != ref {
 			t.Errorf("%q: answer differs (status %d)", u, st)
@@ -249,6 +249,29 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
+func TestLimitKeyAndCap(t *testing.T) {
+	if limitKey("2001:db8:1:2:aaaa::1") != limitKey("2001:db8:1:2:bbbb::9") || limitKey("2001:db8:1:3::1") == limitKey("2001:db8:1:2::1") {
+		t.Fatal("ipv6 /64 aggregation")
+	}
+	if limitKey("192.0.2.1") != "192.0.2.1" || limitKey("::ffff:192.0.2.1") != "192.0.2.1" {
+		t.Fatal("ipv4 key")
+	}
+	l := NewLimiter(1, time.Hour)
+	l.cap = 3
+	for _, k := range []string{"a", "b", "c"} {
+		l.Allow(k)
+	}
+	if !l.Allow("d") { // evicts the oldest ("a") instead of refusing the newcomer
+		t.Fatal("new key refused at cap")
+	}
+	if l.Allow("c") || l.Allow("d") {
+		t.Fatal("recent keys must stay limited")
+	}
+	if !l.Allow("a") {
+		t.Fatal("oldest key should have been evicted")
+	}
+}
+
 func TestLimiterWindow(t *testing.T) {
 	l := NewLimiter(2, time.Minute)
 	now := time.Now()
@@ -273,6 +296,7 @@ func TestUnifiRelogin(t *testing.T) {
 	e.uni.mu.Lock()
 	e.uni.session = "expired" // server forgot the session: next call gets 401
 	e.uni.mu.Unlock()
+	e.srv.dir.(*Unifi).cached = time.Time{} // cache expired
 	c.request("alice")
 	e.srv.Wait()
 	if e.uni.logins != 2 || len(e.smtp.all()) != 2 {
@@ -346,9 +370,81 @@ func TestCSRFCookieFlags(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.PublicURL = "https://reset.example.org" })
 	_, _, h := e.client().get("/")
 	ck := h.Get("Set-Cookie")
-	for _, w := range []string{"Secure", "HttpOnly", "SameSite=Strict"} {
+	for _, w := range []string{"__Host-csrf=", "Secure", "HttpOnly", "SameSite=Strict"} {
 		if !strings.Contains(ck, w) {
 			t.Errorf("cookie lacks %s: %s", w, ck)
+		}
+	}
+}
+
+func TestUnknownNamesDoNotCountPerUser(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.RateUserMax = 1 })
+	c := e.client()
+	for i := 0; i < 3; i++ {
+		c.request("nobody")
+		c.request("bob") // no address: not eligible
+	}
+	c.request("alice")
+	if e.token(1) == "" || len(e.smtp.all()) != 1 {
+		t.Fatal("alice should still get her mail")
+	}
+}
+
+func TestUserListCached(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	c.request("alice")
+	e.srv.Wait()
+	c.request("nobody")
+	e.srv.Wait()
+	if e.uni.searches != 1 {
+		t.Fatalf("searches %d, want 1 (cache)", e.uni.searches)
+	}
+	// the reset POST re-checks fresh
+	tok := e.token(1)
+	c.post("/reset", url.Values{"csrf": {c.csrf()}, "t": {tok}, "password": {"correct horse battery"}, "password2": {"correct horse battery"}})
+	if e.uni.searches != 2 {
+		t.Fatalf("searches %d, want 2 (fresh recheck)", e.uni.searches)
+	}
+}
+
+func TestAllowedRoles(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.AllowedRoles = []string{"site admin"} })
+	c := e.client()
+	c.request("alice") // custom role, but not on the list
+	c.request("named")
+	e.srv.Wait()
+	ms := e.smtp.all()
+	if len(ms) != 1 || ms[0].To != "<na@example.org>" {
+		t.Fatalf("mails: %v", ms)
+	}
+}
+
+func TestOnlyExplicitLocalAccountsAndNoAmbiguity(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	c.request("nolocal")
+	c.request("dup")
+	e.srv.Wait()
+	if len(e.smtp.all()) != 0 {
+		t.Fatal("mail for non-local or ambiguous user")
+	}
+}
+
+func TestDrain(t *testing.T) {
+	e := newEnv(t, nil)
+	e.client().request("alice")
+	e.srv.Drain(5 * time.Second)
+	if len(e.smtp.all()) != 1 {
+		t.Fatal("job lost on drain")
+	}
+	e.srv.startJob("alice") // after drain: dropped, no panic
+}
+
+func TestValidAddr(t *testing.T) {
+	for a, ok := range map[string]bool{"a@example.org": true, "a b@example.org": false, "a\tb@example.org": false, "a@example.org\x7f": false, "a\u0085@example.org": true, "<a@example.org>": false, "x@y": false} {
+		if validAddr(a) != ok {
+			t.Errorf("%q: want %v", a, ok)
 		}
 	}
 }

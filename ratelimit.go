@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"net"
 	"net/http"
 	"net/netip"
@@ -9,19 +10,28 @@ import (
 	"time"
 )
 
-// Limiter is a sliding-window counter per key with a hard cap on tracked keys.
+// Limiter is a sliding-window counter per key. Keys are kept in least-recently-used order: expired
+// ones are dropped from the front on each call (amortized O(1)), and at the cap the oldest key is
+// evicted, so a flood of new keys cannot lock out established ones.
 type Limiter struct {
 	mu     sync.Mutex
 	max    int
 	window time.Duration
 	now    func() time.Time
-	hits   map[string][]time.Time
+	cap    int
+	byKey  map[string]*list.Element
+	order  *list.List // front = least recently used
+}
+
+type limEntry struct {
+	key  string
+	hits []time.Time
 }
 
 const limiterMaxKeys = 50000
 
 func NewLimiter(max int, window time.Duration) *Limiter {
-	return &Limiter{max: max, window: window, now: time.Now, hits: map[string][]time.Time{}}
+	return &Limiter{max: max, window: window, now: time.Now, cap: limiterMaxKeys, byKey: map[string]*list.Element{}, order: list.New()}
 }
 
 // Allow records a hit and reports whether the key is still within its budget.
@@ -30,28 +40,49 @@ func (l *Limiter) Allow(key string) bool {
 	defer l.mu.Unlock()
 	n := l.now()
 	cut := n.Add(-l.window)
-	if len(l.hits) >= limiterMaxKeys {
-		for k, v := range l.hits {
-			if len(v) == 0 || !v[len(v)-1].After(cut) {
-				delete(l.hits, k)
-			}
+	for f := l.order.Front(); f != nil; f = l.order.Front() {
+		e := f.Value.(*limEntry)
+		if len(e.hits) > 0 && e.hits[len(e.hits)-1].After(cut) {
+			break
 		}
-		if len(l.hits) >= limiterMaxKeys {
-			return false // under flood: refuse new keys rather than grow
-		}
+		l.order.Remove(f)
+		delete(l.byKey, e.key)
 	}
-	v := l.hits[key]
+	el, ok := l.byKey[key]
+	if !ok {
+		if len(l.byKey) >= l.cap {
+			old := l.order.Front()
+			delete(l.byKey, old.Value.(*limEntry).key)
+			l.order.Remove(old)
+		}
+		el = l.order.PushBack(&limEntry{key: key})
+		l.byKey[key] = el
+	}
+	e := el.Value.(*limEntry)
 	i := 0
-	for i < len(v) && !v[i].After(cut) {
+	for i < len(e.hits) && !e.hits[i].After(cut) {
 		i++
 	}
-	v = v[i:]
-	if len(v) >= l.max {
-		l.hits[key] = v
+	e.hits = e.hits[i:]
+	if len(e.hits) >= l.max {
 		return false
 	}
-	l.hits[key] = append(v, n)
+	e.hits = append(e.hits, n)
+	l.order.MoveToBack(el)
 	return true
+}
+
+// limitKey maps a client address to its rate-limit key: IPv6 clients share their /64.
+func limitKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	if a.Is6() {
+		return netip.PrefixFrom(a, 64).Masked().String()
+	}
+	return a.String()
 }
 
 // clientIP returns the peer address, or the first untrusted address from the right of
