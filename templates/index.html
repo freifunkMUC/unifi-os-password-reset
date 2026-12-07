@@ -1,0 +1,13 @@
+{{template "head" .}}
+<h1>{{.T.title}}</h1>
+{{if .Err}}<p class="err" role="alert">{{.Err}}</p>{{end}}
+{{if .Msg}}<p class="ok" role="status">{{.Msg}}</p>{{else}}
+<p>{{.T.intro}}</p>
+<form method="post" action="/" autocomplete="off">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="username">{{.T.username}}</label>
+<input id="username" name="username" type="text" maxlength="128" required autofocus autocapitalize="none" spellcheck="false">
+<button type="submit">{{.T.send}}</button>
+</form>
+{{end}}
+{{template "foot" .}}

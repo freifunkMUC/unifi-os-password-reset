@@ -1,0 +1,14 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS build
+WORKDIR /src
+COPY go.mod ./
+COPY *.go ./
+COPY templates ./templates
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/unifi-os-password-reset .
+
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+COPY --from=build /out/unifi-os-password-reset /unifi-os-password-reset
+USER nonroot:nonroot
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s CMD ["/unifi-os-password-reset", "healthcheck"]
+ENTRYPOINT ["/unifi-os-password-reset"]
