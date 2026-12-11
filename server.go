@@ -19,7 +19,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed templates/*.html templates/style.css
+//go:embed templates/*.html templates/style.css templates/bootstrap.min.css
 var assets embed.FS
 
 // Directory is what the server needs from the UniFi client.
@@ -29,16 +29,17 @@ type Directory interface {
 }
 
 type Server struct {
-	cfg    *Config
-	dir    Directory
-	mail   Sender
-	tokens *TokenStore
-	ipLim  *Limiter
-	usrLim *Limiter
-	log    *slog.Logger
-	tpl    *template.Template
-	css    []byte
-	key    []byte // HMAC key for CSRF tokens and log hashes; random per process
+	cfg       *Config
+	dir       Directory
+	mail      Sender
+	tokens    *TokenStore
+	ipLim     *Limiter
+	usrLim    *Limiter
+	log       *slog.Logger
+	tpl       *template.Template
+	css       []byte
+	bootstrap []byte
+	key       []byte // HMAC key for CSRF tokens and log hashes; random per process
 
 	base    context.Context // ends when the server drains; jobs derive their context from it
 	cancel  context.CancelFunc
@@ -67,13 +68,17 @@ func NewServer(cfg *Config, dir Directory, mail Sender, log *slog.Logger) (*Serv
 	if err != nil {
 		return nil, err
 	}
+	bs, err := assets.ReadFile("templates/bootstrap.min.css")
+	if err != nil {
+		return nil, err
+	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, dir: dir, mail: mail, tokens: NewTokenStore(cfg.TokenTTL),
 		ipLim: NewLimiter(cfg.RateIPMax, cfg.RateWindow), usrLim: NewLimiter(cfg.RateUserMax, cfg.RateWindow),
-		log: log, tpl: tpl, css: css, key: key, queue: make(chan func(context.Context), jobQueue)}
+		log: log, tpl: tpl, css: css, bootstrap: bs, key: key, queue: make(chan func(context.Context), jobQueue)}
 	s.base, s.cancel = context.WithCancel(context.Background())
 	// __Host- needs Secure and no Domain; plain http is only accepted for loopback (development).
 	s.cookieSecure = strings.HasPrefix(cfg.PublicURL, "https://")
@@ -147,13 +152,26 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Write(s.css)
 	})
+	mux.HandleFunc("GET /bootstrap.min.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Write(s.bootstrap)
+	})
+	mux.HandleFunc("GET /logo", func(w http.ResponseWriter, r *http.Request) {
+		if len(s.cfg.Logo) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", s.cfg.LogoType)
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Write(s.cfg.Logo)
+	})
 	return s.headers(mux)
 }
 
 func (s *Server) headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("Cache-Control", "no-store")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
@@ -215,10 +233,11 @@ type page struct {
 	Token   string
 	User    string
 	Mailing bool
+	Logo    bool
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) {
-	p.T, p.Lang = messages[s.cfg.Lang], s.cfg.Lang
+	p.T, p.Lang, p.Logo = messages[s.cfg.Lang], s.cfg.Lang, len(s.cfg.Logo) > 0
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := s.tpl.ExecuteTemplate(w, name, p); err != nil {

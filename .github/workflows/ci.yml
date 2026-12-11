@@ -24,6 +24,8 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: CGO_ENABLED=0 go build -trimpath -o /dev/null .
+      - name: vendored Bootstrap is current
+        run: scripts/vendor-bootstrap.sh && git diff --exit-code -- templates/bootstrap.min.css
 
   image:
     needs: test

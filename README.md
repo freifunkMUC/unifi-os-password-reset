@@ -29,6 +29,7 @@ Environment variables only. `*_FILE` reads the value from a file (use this for s
 | `MIN_RESPONSE_TIME` (`800ms`) | minimum time of the request form answer, evens out timing |
 | `TRUSTED_PROXIES` | comma-separated IPs/CIDRs allowed to set `X-Forwarded-For`. **Set this behind a reverse proxy**: if empty, the proxy address is every client's address and all users share one IP rate limit (a warning is logged at start) |
 | `ALLOWED_ROLES` | comma-separated role keys or names; if set, only users whose roles are all listed qualify (default: any `custom_*` role) |
+| `LOGO_FILE` | optional SVG, PNG or WebP (up to 512 KiB), shown in the page header and served at `/logo`; read once at start |
 | `HSTS` | `true` adds `Strict-Transport-Security` |
 
 `/healthz` answers `ok`; `unifi-os-password-reset healthcheck` probes it (for container health checks). See `compose.example.yaml`.

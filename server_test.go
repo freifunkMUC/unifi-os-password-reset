@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -319,7 +321,7 @@ func TestUnifiBadLogin(t *testing.T) {
 func TestHeadersAndPages(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.HSTS = true })
 	c := e.client()
-	for _, p := range []string{"/", "/about", "/healthz", "/reset?t=nope", "/style.css"} {
+	for _, p := range []string{"/", "/about", "/healthz", "/reset?t=nope", "/style.css", "/bootstrap.min.css"} {
 		_, _, h := c.get(p)
 		want := map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
 			"X-Content-Type-Options": "nosniff"}
@@ -446,5 +448,52 @@ func TestValidAddr(t *testing.T) {
 		if validAddr(a) != ok {
 			t.Errorf("%q: want %v", a, ok)
 		}
+	}
+}
+
+func TestLogo(t *testing.T) {
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>`)
+	e := newEnv(t, func(c *Config) { c.Logo, c.LogoType = svg, "image/svg+xml" })
+	code, _, h := e.client().get("/logo")
+	if code != 200 || h.Get("Content-Type") != "image/svg+xml" || h.Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(h.Get("Cache-Control"), "max-age") || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Errorf("logo: %d %v", code, h)
+	}
+	if _, body, _ := e.client().get("/"); !strings.Contains(body, `<img src="/logo"`) {
+		t.Error("navbar logo missing")
+	}
+	e = newEnv(t, nil)
+	if code, _, _ := e.client().get("/logo"); code != 404 {
+		t.Errorf("no logo: %d", code)
+	}
+	if _, body, _ := e.client().get("/"); strings.Contains(body, "/logo") {
+		t.Error("navbar logo present without LOGO_FILE")
+	}
+}
+
+func TestLoadLogo(t *testing.T) {
+	dir := t.TempDir()
+	w := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 16)...)
+	webp := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), make([]byte, 16)...)
+	for name, tc := range map[string]struct {
+		data []byte
+		typ  string
+	}{"a.svg": {[]byte("\n <svg/>"), "image/svg+xml"}, "b.svg": {[]byte("<?xml version=\"1.0\"?><svg/>"), "image/svg+xml"},
+		"c.png": {png, "image/png"}, "d.webp": {webp, "image/webp"}, "e.txt": {[]byte("hello"), ""},
+		"f.html": {[]byte("<html><script>x</script>"), ""}, "g.big": {append([]byte("<svg>"), make([]byte, maxLogo)...), ""}} {
+		_, typ, err := loadLogo(w(name, tc.data))
+		if (err == nil) != (tc.typ != "") || typ != tc.typ {
+			t.Errorf("%s: type %q err %v", name, typ, err)
+		}
+	}
+	if _, _, err := loadLogo(filepath.Join(dir, "missing")); err == nil {
+		t.Error("missing file accepted")
 	}
 }

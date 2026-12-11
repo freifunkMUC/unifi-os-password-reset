@@ -11,6 +11,7 @@ services:
     environment:
       LISTEN: ":8080"
       LANG: de
+      # LOGO_FILE: /run/secrets/logo.svg # optional, SVG/PNG/WebP up to 512 KiB, shown in the header
       PUBLIC_URL: https://reset.example.org
       TRUSTED_PROXIES: 172.16.0.0/12 # the reverse proxy; only it may set X-Forwarded-For
       UNIFI_URL: https://unifi.example.org

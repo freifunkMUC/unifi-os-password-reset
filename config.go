@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -35,6 +37,9 @@ type Config struct {
 	TokenTTL       time.Duration
 	TrustedProxies []netip.Prefix
 	HSTS           bool
+	LogoFile       string
+	Logo           []byte // content of LogoFile, read once
+	LogoType       string
 	MinResponse    time.Duration
 
 	RateIPMax   int
@@ -107,6 +112,30 @@ func parseProxies(s string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+const maxLogo = 512 << 10
+
+// loadLogo reads an SVG, PNG or WebP file (at most 512 KiB) and returns it with its content type.
+func loadLogo(path string) ([]byte, string, error) {
+	if st, err := os.Stat(path); err == nil && st.Size() > maxLogo {
+		return nil, "", errors.New("LOGO_FILE: larger than 512 KiB")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("LOGO_FILE: %w", err)
+	}
+	if len(b) > maxLogo {
+		return nil, "", errors.New("LOGO_FILE: larger than 512 KiB")
+	}
+	switch t := http.DetectContentType(b); t {
+	case "image/png", "image/webp":
+		return b, t, nil
+	}
+	if t := bytes.TrimSpace(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))); bytes.HasPrefix(t, []byte("<svg")) || bytes.HasPrefix(t, []byte("<?xml")) {
+		return b, "image/svg+xml", nil
+	}
+	return nil, "", errors.New("LOGO_FILE: not an SVG, PNG or WebP image")
+}
+
 func loadConfig() (*Config, error) {
 	var c Config
 	var err error
@@ -156,6 +185,11 @@ func loadConfig() (*Config, error) {
 	c.TrustedProxies, err = parseProxies(getenv("TRUSTED_PROXIES", ""))
 	add(err)
 	c.HSTS = getenv("HSTS", "") == "true"
+	c.LogoFile = getenv("LOGO_FILE", "")
+	if c.LogoFile != "" {
+		c.Logo, c.LogoType, err = loadLogo(c.LogoFile)
+		add(err)
+	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}

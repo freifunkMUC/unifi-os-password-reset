@@ -1,14 +1,15 @@
 {{template "head" .}}
-<h1>{{.T.about}}</h1>
-<h2>{{.T.about_license}}</h2>
+<h1 class="h3 mb-4">{{.T.about}}</h1>
+<h2 class="h6 fw-semibold">{{.T.about_license}}</h2>
 <p>{{.T.about_license_t}} Copyright (c) Freifunk München.</p>
-<h2>{{.T.about_third}}</h2>
-<ul>
+<h2 class="h6 fw-semibold">{{.T.about_third}}</h2>
+<ul class="ps-3">
 <li>Go standard library, BSD-3-Clause (<a href="https://go.dev/LICENSE">go.dev/LICENSE</a>)</li>
+<li>Bootstrap (CSS), MIT (<a href="https://github.com/twbs/bootstrap/blob/main/LICENSE">LICENSE</a>)</li>
 <li>gcr.io/distroless/static (nonroot) base image, Apache-2.0 (<a href="https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE">LICENSE</a>)</li>
 <li>{{.T.about_debian}}</li>
 </ul>
-<p>{{.T.about_trademark}}</p>
-<p>{{.T.about_source}}: <a href="https://github.com/freifunkMUC/unifi-os-password-reset">github.com/freifunkMUC/unifi-os-password-reset</a></p>
-<p><a href="/">&larr; {{.T.title}}</a></p>
+<p class="small text-body-secondary">{{.T.about_trademark}}</p>
+<p class="small mb-4">{{.T.about_source}}: <a href="https://github.com/freifunkMUC/unifi-os-password-reset">github.com/freifunkMUC/unifi-os-password-reset</a></p>
+<a class="btn btn-outline-secondary w-100" href="/">&larr; {{.T.title}}</a>
 {{template "foot" .}}
