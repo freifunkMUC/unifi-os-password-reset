@@ -34,6 +34,7 @@ type Config struct {
 	PublicURL      string
 	Listen         string
 	Lang           string
+	SiteName       string
 	TokenTTL       time.Duration
 	TrustedProxies []netip.Prefix
 	HSTS           bool
@@ -166,6 +167,7 @@ func loadConfig() (*Config, error) {
 	c.SMTPFrom = getenv("SMTP_FROM", "")
 	c.SMTPFromName = getenv("SMTP_FROM_NAME", "Password reset")
 	c.PublicURL = strings.TrimRight(getenv("PUBLIC_URL", ""), "/")
+	c.SiteName = getenv("SITE_NAME", "Freifunk München")
 	c.Listen = getenv("LISTEN", ":8080")
 	// LANG is often set by the base image (e.g. C.UTF-8): anything but en* means de.
 	c.Lang = "de"
@@ -209,10 +211,10 @@ func (c *Config) validate() error {
 	req("SMTP_HOST", c.SMTPHost)
 	req("SMTP_FROM", c.SMTPFrom)
 	req("PUBLIC_URL", c.PublicURL)
-	if u, err := url.Parse(c.UnifiURL); err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname()))) {
+	if u, err := url.Parse(c.UnifiURL); err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname()))) {
 		errs = append(errs, errors.New("UNIFI_URL must be an https URL"))
 	}
-	if u, err := url.Parse(c.PublicURL); err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname()))) {
+	if u, err := url.Parse(c.PublicURL); err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname()))) {
 		errs = append(errs, errors.New("PUBLIC_URL must be an https URL"))
 	}
 	switch c.SMTPMode {

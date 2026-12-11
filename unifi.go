@@ -102,7 +102,7 @@ func (u *Unifi) rawDo(ctx context.Context, method, path string, body any) (int, 
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return 0, nil, nil, err
@@ -321,6 +321,15 @@ func userFrom(o map[string]any, selfID, svcName string, allowed []string) *User 
 	for _, f := range []string{"is_owner", "is_super_admin", "super_admin", "owner"} {
 		if b, _ := o[f].(bool); b {
 			u.Eligible = false
+		}
+	}
+	// Fail closed on undocumented flags: any true boolean whose key hints at owner/admin rights.
+	for k, v := range o {
+		if b, _ := v.(bool); b {
+			lk := strings.ToLower(k)
+			if strings.Contains(lk, "owner") || strings.Contains(lk, "admin") || strings.Contains(lk, "super") {
+				u.Eligible = false
+			}
 		}
 	}
 	// Only an explicit only_local_account=true counts as a local account (fail closed otherwise).

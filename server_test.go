@@ -155,7 +155,7 @@ func TestPasswordPolicyKeepsToken(t *testing.T) {
 	}
 }
 
-func TestFailedPutRestoresToken(t *testing.T) {
+func TestFailedPutKeepsTokenGone(t *testing.T) {
 	e := newEnv(t, nil)
 	c := e.client()
 	c.request("alice")
@@ -166,8 +166,72 @@ func TestFailedPutRestoresToken(t *testing.T) {
 		t.Fatalf("status %d", st)
 	}
 	e.uni.putStatus = 200
-	if st, _ := c.post("/reset", form); st != 200 || len(e.uni.puts) != 1 {
+	if _, ok := e.srv.tokens.Peek(tok); ok {
+		t.Fatal("taken token still valid")
+	}
+	if st, _ := c.post("/reset", form); st != 200 || len(e.uni.puts) != 0 {
 		t.Fatalf("retry: %d", st)
+	}
+}
+
+func TestTakenTokenNeverRevives(t *testing.T) {
+	s := NewTokenStore(time.Minute)
+	a, _ := s.Issue("id", "alice", "a@example.org")
+	if _, ok := s.Take(a); !ok {
+		t.Fatal("take A")
+	}
+	b, _ := s.Issue("id", "alice", "a@example.org")
+	if _, ok := s.Take(b); !ok {
+		t.Fatal("take B")
+	}
+	if _, ok := s.Peek(a); ok {
+		t.Fatal("A revived")
+	}
+	if _, ok := s.Peek(b); ok {
+		t.Fatal("B revived")
+	}
+}
+
+func TestCheckPassword(t *testing.T) {
+	for _, c := range []struct{ pw, want string }{
+		{"correct horse battery", ""},
+		{"            ", "err_short"},
+		{"aaaaaaaaaaaa", "err_weak"},
+		{"abababababab", "err_weak"},
+		{"xxALICExxyzq1", "err_username"},
+		{"my-jdoe-secret!", "err_username"},
+		{"short", "err_short"},
+		{strings.Repeat("é", 100) + "abcdef", ""},
+		{strings.Repeat("abcdef", 22), "err_long"},
+	} {
+		if got := checkPassword(c.pw, "alice", "jdoe@example.org"); got != c.want {
+			t.Errorf("%q: got %q want %q", c.pw, got, c.want)
+		}
+	}
+	// short local parts are not matched
+	if got := checkPassword("my-jd-secret-pw1", "alice", "jd@example.org"); got != "" {
+		t.Errorf("short local part: %q", got)
+	}
+}
+
+func TestUserFromUnknownAdminFlags(t *testing.T) {
+	base := func() map[string]any {
+		return map[string]any{"unique_id": "x", "username": "u", "email": "u@example.org", "only_local_account": true,
+			"roles": []any{map[string]any{"system_key": "custom_a"}}}
+	}
+	if !userFrom(base(), "", "svc", nil).Eligible {
+		t.Fatal("baseline must be eligible")
+	}
+	for _, k := range []string{"isAdmin", "is_system_ADMIN", "superuser", "account_owner"} {
+		o := base()
+		o[k] = true
+		if userFrom(o, "", "svc", nil).Eligible {
+			t.Errorf("%s=true must be ineligible", k)
+		}
+		o[k] = false
+		if !userFrom(o, "", "svc", nil).Eligible {
+			t.Errorf("%s=false must stay eligible", k)
+		}
 	}
 }
 
@@ -278,8 +342,16 @@ func TestLimiterWindow(t *testing.T) {
 	l := NewLimiter(2, time.Minute)
 	now := time.Now()
 	l.now = func() time.Time { return now }
-	if !l.Allow("a") || !l.Allow("a") || l.Allow("a") || !l.Allow("b") {
-		t.Fatal("limit")
+	for i := 0; i < 2; i++ {
+		if !l.Allow("a") {
+			t.Fatalf("request %d within limit denied", i+1)
+		}
+	}
+	if l.Allow("a") {
+		t.Fatal("third request must be limited")
+	}
+	if !l.Allow("b") {
+		t.Fatal("other key must be independent")
 	}
 	now = now.Add(61 * time.Second)
 	if !l.Allow("a") {

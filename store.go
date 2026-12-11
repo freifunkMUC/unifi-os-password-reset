@@ -12,6 +12,7 @@ import (
 type tokenEntry struct {
 	UserID   string
 	Username string
+	Email    string
 	Expires  time.Time
 }
 
@@ -31,7 +32,7 @@ func NewTokenStore(ttl time.Duration) *TokenStore {
 func userKey(name string) string { return strings.ToLower(name) }
 
 // Issue creates a token and voids any earlier one of the same user.
-func (s *TokenStore) Issue(userID, username string) (string, error) {
+func (s *TokenStore) Issue(userID, username, email string) (string, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -45,7 +46,7 @@ func (s *TokenStore) Issue(userID, username string) (string, error) {
 	if old, ok := s.byUser[k]; ok {
 		delete(s.byHash, old)
 	}
-	s.byHash[h] = tokenEntry{UserID: userID, Username: username, Expires: s.now().Add(s.ttl)}
+	s.byHash[h] = tokenEntry{UserID: userID, Username: username, Email: email, Expires: s.now().Add(s.ttl)}
 	s.byUser[k] = h
 	return tok, nil
 }
@@ -91,18 +92,6 @@ func (s *TokenStore) Take(tok string) (tokenEntry, bool) {
 		return tokenEntry{}, false
 	}
 	return e, true
-}
-
-// Restore puts a taken token back after a failed attempt, unless a newer one was issued meanwhile.
-func (s *TokenStore) Restore(tok string, e tokenEntry) {
-	h := sha256.Sum256([]byte(tok))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.byUser[userKey(e.Username)]; ok || !s.now().Before(e.Expires) {
-		return
-	}
-	s.byHash[h] = e
-	s.byUser[userKey(e.Username)] = h
 }
 
 // Len is the number of live tokens (for tests and logs).

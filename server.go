@@ -147,14 +147,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /reset", s.getReset)
 	mux.HandleFunc("POST /reset", s.postReset)
 	mux.HandleFunc("GET /about", s.getAbout)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /style.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		w.Write(s.css)
+		_, _ = w.Write(s.css)
 	})
 	mux.HandleFunc("GET /bootstrap.min.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		w.Write(s.bootstrap)
+		_, _ = w.Write(s.bootstrap)
 	})
 	mux.HandleFunc("GET /logo", func(w http.ResponseWriter, r *http.Request) {
 		if len(s.cfg.Logo) == 0 {
@@ -163,7 +163,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", s.cfg.LogoType)
 		w.Header().Set("Cache-Control", "public, max-age=86400")
-		w.Write(s.cfg.Logo)
+		_, _ = w.Write(s.cfg.Logo)
 	})
 	return s.headers(mux)
 }
@@ -234,10 +234,11 @@ type page struct {
 	User    string
 	Mailing bool
 	Logo    bool
+	Site    string
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) {
-	p.T, p.Lang, p.Logo = messages[s.cfg.Lang], s.cfg.Lang, len(s.cfg.Logo) > 0
+	p.T, p.Lang, p.Logo, p.Site = messages[s.cfg.Lang], s.cfg.Lang, len(s.cfg.Logo) > 0, s.cfg.SiteName
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := s.tpl.ExecuteTemplate(w, name, p); err != nil {
@@ -291,6 +292,29 @@ func (s *Server) postIndex(w http.ResponseWriter, r *http.Request) {
 	s.render(w, 200, "index.html", page{CSRF: s.csrfField(w, r), Msg: strings.Replace(messages[s.cfg.Lang]["sent"], "%s", s.ttl(), 1)})
 }
 
+// checkPassword returns the message key of the first violated rule, or "".
+func checkPassword(pw, username, email string) string {
+	n := utf8.RuneCountInString(pw)
+	distinct := map[rune]struct{}{}
+	for _, r := range pw {
+		distinct[r] = struct{}{}
+	}
+	lower := strings.ToLower(pw)
+	local, _, _ := strings.Cut(email, "@")
+	switch {
+	case strings.TrimSpace(pw) == "", n < 12:
+		return "err_short"
+	case n > 128:
+		return "err_long"
+	case len(distinct) < 6:
+		return "err_weak"
+	case utf8.RuneCountInString(username) >= 3 && strings.Contains(lower, strings.ToLower(username)),
+		utf8.RuneCountInString(local) >= 3 && strings.Contains(lower, strings.ToLower(local)):
+		return "err_username"
+	}
+	return ""
+}
+
 func validUsername(n string) bool {
 	if n == "" || len(n) > 128 || !utf8.ValidString(n) {
 		return false
@@ -321,7 +345,7 @@ func (s *Server) startJob(name string) {
 			s.log.Info("job", "event", "rate_limited_user", "user", s.uhash(name))
 			return
 		}
-		tok, err := s.tokens.Issue(u.ID, u.Username)
+		tok, err := s.tokens.Issue(u.ID, u.Username, u.Email)
 		if err != nil {
 			s.log.Error("job", "event", "token_error")
 			return
@@ -377,14 +401,9 @@ func (s *Server) postReset(w http.ResponseWriter, r *http.Request) {
 	case p1 != p2:
 		form(422, m["err_mismatch"])
 		return
-	case utf8.RuneCountInString(p1) < 12:
-		form(422, m["err_short"])
-		return
-	case len(p1) > 128:
-		form(422, m["err_long"])
-		return
-	case strings.EqualFold(p1, e.Username):
-		form(422, m["err_username"])
+	}
+	if key := checkPassword(p1, e.Username, e.Email); key != "" {
+		form(422, m[key])
 		return
 	}
 	e, ok = s.tokens.Take(t)
@@ -392,23 +411,18 @@ func (s *Server) postReset(w http.ResponseWriter, r *http.Request) {
 		s.render(w, 200, "invalid.html", page{})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	// Detached from the client: a disconnect must not abort a write UniFi may already have applied.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 40*time.Second)
 	defer cancel()
 	u, err := s.dir.FindUser(ctx, e.Username, true)
 	if err != nil || u == nil || !u.Eligible || u.ID != e.UserID {
 		s.log.Warn("reset", "event", "reset_recheck_failed", "user", s.uhash(e.Username), "lookup_error", err != nil)
-		if err != nil {
-			s.tokens.Restore(t, e)
-			form(502, m["err_failed"])
-			return
-		}
 		s.render(w, 200, "invalid.html", page{})
 		return
 	}
 	if err := s.dir.SetPassword(ctx, u.ID, u.Username, p1); err != nil {
 		s.log.Error("reset", "event", "set_password_failed", "user", s.uhash(e.Username), "err", err.Error())
-		s.tokens.Restore(t, e)
-		form(502, m["err_failed"])
+		s.render(w, 502, "invalid.html", page{Err: m["err_failed"]})
 		return
 	}
 	s.log.Info("reset", "event", "password_changed", "user", s.uhash(e.Username))
