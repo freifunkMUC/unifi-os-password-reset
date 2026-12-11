@@ -35,17 +35,20 @@ func (s *SMTPSender) Send(to, subject, body string) error {
 		return err
 	}
 	deadline := time.Now().Add(60 * time.Second)
-	conn.SetDeadline(deadline)
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return err
+	}
 	tc := &tls.Config{ServerName: c.SMTPHost, MinVersion: tls.VersionTLS12}
 	if c.SMTPMode == "tls" {
 		conn = tls.Client(conn, tc)
 	}
 	cl, err := smtp.NewClient(conn, c.SMTPHost)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return err
 	}
-	defer cl.Close()
+	defer func() { _ = cl.Close() }()
 	if c.SMTPMode == "starttls" {
 		if err := cl.StartTLS(tc); err != nil {
 			return err
@@ -77,15 +80,15 @@ func (s *SMTPSender) Send(to, subject, body string) error {
 
 func (s *SMTPSender) compose(to, subject, body string) string {
 	var id [12]byte
-	rand.Read(id[:])
+	_, _ = rand.Read(id[:])
 	dom := "localhost"
 	if i := strings.LastIndex(s.c.SMTPFrom, "@"); i >= 0 {
 		dom = s.c.SMTPFrom[i+1:]
 	}
 	var qp strings.Builder
 	w := quotedprintable.NewWriter(&qp)
-	w.Write([]byte(strings.ReplaceAll(body, "\r\n", "\n")))
-	w.Close()
+	_, _ = w.Write([]byte(strings.ReplaceAll(body, "\r\n", "\n"))) // writes to a Builder cannot fail
+	_ = w.Close()
 	h := []string{
 		"From: " + mime.QEncoding.Encode("utf-8", s.c.SMTPFromName) + " <" + s.c.SMTPFrom + ">",
 		"To: <" + to + ">",

@@ -19,7 +19,7 @@ func setEnv(t *testing.T, kv map[string]string) {
 func TestConfigFromEnvAndFiles(t *testing.T) {
 	d := t.TempDir()
 	pf := filepath.Join(d, "pw")
-	os.WriteFile(pf, []byte("s3cret\n"), 0o600)
+	_ = os.WriteFile(pf, []byte("s3cret\n"), 0o600)
 	setEnv(t, map[string]string{"UNIFI_URL": "https://unifi.example/", "UNIFI_USERNAME": "svc", "UNIFI_PASSWORD_FILE": pf,
 		"SMTP_HOST": "mail.example", "SMTP_FROM": "a@example.org", "PUBLIC_URL": "https://r.example", "SMTP_PASSWORD_FILE": pf,
 		"TOKEN_TTL": "5m", "LANG": "en_US.UTF-8", "TRUSTED_PROXIES": "10.0.0.0/8,192.0.2.1"})

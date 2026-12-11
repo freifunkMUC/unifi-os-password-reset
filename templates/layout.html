@@ -6,13 +6,29 @@
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <title>{{.T.title}}</title>
+<link rel="stylesheet" href="/bootstrap.min.css">
 <link rel="stylesheet" href="/style.css">
 </head>
-<body>
-<main>
+<body class="d-flex flex-column min-vh-100">
+<nav class="navbar bg-body border-bottom">
+<div class="container">
+<a class="navbar-brand d-flex align-items-center mb-0" href="/">{{if .Logo}}<img src="/logo" alt="" height="32" class="me-2">{{end}}<span>{{.Site}} <span class="fw-normal text-body-secondary fs-6 ms-1">UniFi OS</span></span></a>
+</div>
+</nav>
+<main class="container flex-grow-1 py-4 py-md-5">
+<div class="row justify-content-center">
+<div class="col-md-8 col-lg-6 col-xl-5">
+<div class="card shadow-sm">
+<div class="card-body p-4">
 {{end}}
-{{define "foot"}}</main>
-<footer><a href="/about">{{.T.about}}</a></footer>
+{{define "foot"}}</div>
+</div>
+</div>
+</div>
+</main>
+<footer class="container small text-body-secondary text-center pb-4">
+<a href="/about">{{.T.about}}</a>
+</footer>
 </body>
 </html>
 {{end}}

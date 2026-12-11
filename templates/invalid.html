@@ -1,5 +1,5 @@
 {{template "head" .}}
-<h1>{{.T.title}}</h1>
-<p class="err" role="alert">{{if .Err}}{{.Err}}{{else}}{{.T.invalid_token}}{{end}}</p>
-<p><a href="/">{{.T.newlink}}</a></p>
+<h1 class="h3">{{.T.title}}</h1>
+<div class="alert alert-danger mt-3" role="alert">{{if .Err}}{{.Err}}{{else}}{{.T.invalid_token}}{{end}}</div>
+<a class="btn btn-primary w-100" href="/">{{.T.newlink}}</a>
 {{template "foot" .}}

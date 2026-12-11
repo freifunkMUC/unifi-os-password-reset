@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -153,7 +155,7 @@ func TestPasswordPolicyKeepsToken(t *testing.T) {
 	}
 }
 
-func TestFailedPutRestoresToken(t *testing.T) {
+func TestFailedPutKeepsTokenGone(t *testing.T) {
 	e := newEnv(t, nil)
 	c := e.client()
 	c.request("alice")
@@ -164,8 +166,72 @@ func TestFailedPutRestoresToken(t *testing.T) {
 		t.Fatalf("status %d", st)
 	}
 	e.uni.putStatus = 200
-	if st, _ := c.post("/reset", form); st != 200 || len(e.uni.puts) != 1 {
+	if _, ok := e.srv.tokens.Peek(tok); ok {
+		t.Fatal("taken token still valid")
+	}
+	if st, _ := c.post("/reset", form); st != 200 || len(e.uni.puts) != 0 {
 		t.Fatalf("retry: %d", st)
+	}
+}
+
+func TestTakenTokenNeverRevives(t *testing.T) {
+	s := NewTokenStore(time.Minute)
+	a, _ := s.Issue("id", "alice", "a@example.org")
+	if _, ok := s.Take(a); !ok {
+		t.Fatal("take A")
+	}
+	b, _ := s.Issue("id", "alice", "a@example.org")
+	if _, ok := s.Take(b); !ok {
+		t.Fatal("take B")
+	}
+	if _, ok := s.Peek(a); ok {
+		t.Fatal("A revived")
+	}
+	if _, ok := s.Peek(b); ok {
+		t.Fatal("B revived")
+	}
+}
+
+func TestCheckPassword(t *testing.T) {
+	for _, c := range []struct{ pw, want string }{
+		{"correct horse battery", ""},
+		{"            ", "err_short"},
+		{"aaaaaaaaaaaa", "err_weak"},
+		{"abababababab", "err_weak"},
+		{"xxALICExxyzq1", "err_username"},
+		{"my-jdoe-secret!", "err_username"},
+		{"short", "err_short"},
+		{strings.Repeat("é", 100) + "abcdef", ""},
+		{strings.Repeat("abcdef", 22), "err_long"},
+	} {
+		if got := checkPassword(c.pw, "alice", "jdoe@example.org"); got != c.want {
+			t.Errorf("%q: got %q want %q", c.pw, got, c.want)
+		}
+	}
+	// short local parts are not matched
+	if got := checkPassword("my-jd-secret-pw1", "alice", "jd@example.org"); got != "" {
+		t.Errorf("short local part: %q", got)
+	}
+}
+
+func TestUserFromUnknownAdminFlags(t *testing.T) {
+	base := func() map[string]any {
+		return map[string]any{"unique_id": "x", "username": "u", "email": "u@example.org", "only_local_account": true,
+			"roles": []any{map[string]any{"system_key": "custom_a"}}}
+	}
+	if !userFrom(base(), "", "svc", nil).Eligible {
+		t.Fatal("baseline must be eligible")
+	}
+	for _, k := range []string{"isAdmin", "is_system_ADMIN", "superuser", "account_owner"} {
+		o := base()
+		o[k] = true
+		if userFrom(o, "", "svc", nil).Eligible {
+			t.Errorf("%s=true must be ineligible", k)
+		}
+		o[k] = false
+		if !userFrom(o, "", "svc", nil).Eligible {
+			t.Errorf("%s=false must stay eligible", k)
+		}
 	}
 }
 
@@ -276,8 +342,16 @@ func TestLimiterWindow(t *testing.T) {
 	l := NewLimiter(2, time.Minute)
 	now := time.Now()
 	l.now = func() time.Time { return now }
-	if !l.Allow("a") || !l.Allow("a") || l.Allow("a") || !l.Allow("b") {
-		t.Fatal("limit")
+	for i := 0; i < 2; i++ {
+		if !l.Allow("a") {
+			t.Fatalf("request %d within limit denied", i+1)
+		}
+	}
+	if l.Allow("a") {
+		t.Fatal("third request must be limited")
+	}
+	if !l.Allow("b") {
+		t.Fatal("other key must be independent")
 	}
 	now = now.Add(61 * time.Second)
 	if !l.Allow("a") {
@@ -319,7 +393,7 @@ func TestUnifiBadLogin(t *testing.T) {
 func TestHeadersAndPages(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.HSTS = true })
 	c := e.client()
-	for _, p := range []string{"/", "/about", "/healthz", "/reset?t=nope", "/style.css"} {
+	for _, p := range []string{"/", "/about", "/healthz", "/reset?t=nope", "/style.css", "/bootstrap.min.css"} {
 		_, _, h := c.get(p)
 		want := map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
 			"X-Content-Type-Options": "nosniff"}
@@ -446,5 +520,52 @@ func TestValidAddr(t *testing.T) {
 		if validAddr(a) != ok {
 			t.Errorf("%q: want %v", a, ok)
 		}
+	}
+}
+
+func TestLogo(t *testing.T) {
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>`)
+	e := newEnv(t, func(c *Config) { c.Logo, c.LogoType = svg, "image/svg+xml" })
+	code, _, h := e.client().get("/logo")
+	if code != 200 || h.Get("Content-Type") != "image/svg+xml" || h.Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(h.Get("Cache-Control"), "max-age") || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Errorf("logo: %d %v", code, h)
+	}
+	if _, body, _ := e.client().get("/"); !strings.Contains(body, `<img src="/logo"`) {
+		t.Error("navbar logo missing")
+	}
+	e = newEnv(t, nil)
+	if code, _, _ := e.client().get("/logo"); code != 404 {
+		t.Errorf("no logo: %d", code)
+	}
+	if _, body, _ := e.client().get("/"); strings.Contains(body, "/logo") {
+		t.Error("navbar logo present without LOGO_FILE")
+	}
+}
+
+func TestLoadLogo(t *testing.T) {
+	dir := t.TempDir()
+	w := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 16)...)
+	webp := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), make([]byte, 16)...)
+	for name, tc := range map[string]struct {
+		data []byte
+		typ  string
+	}{"a.svg": {[]byte("\n <svg/>"), "image/svg+xml"}, "b.svg": {[]byte("<?xml version=\"1.0\"?><svg/>"), "image/svg+xml"},
+		"c.png": {png, "image/png"}, "d.webp": {webp, "image/webp"}, "e.txt": {[]byte("hello"), ""},
+		"f.html": {[]byte("<html><script>x</script>"), ""}, "g.big": {append([]byte("<svg>"), make([]byte, maxLogo)...), ""}} {
+		_, typ, err := loadLogo(w(name, tc.data))
+		if (err == nil) != (tc.typ != "") || typ != tc.typ {
+			t.Errorf("%s: type %q err %v", name, typ, err)
+		}
+	}
+	if _, _, err := loadLogo(filepath.Join(dir, "missing")); err == nil {
+		t.Error("missing file accepted")
 	}
 }

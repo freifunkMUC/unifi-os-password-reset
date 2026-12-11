@@ -63,7 +63,7 @@ func newFakeUnifi(t *testing.T) *fakeUnifi {
 	}
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		var b map[string]any
-		json.NewDecoder(r.Body).Decode(&b)
+		_ = json.NewDecoder(r.Body).Decode(&b)
 		if b["username"] != "svc" || b["password"] != "svcpass" {
 			w.WriteHeader(403)
 			return
@@ -75,11 +75,11 @@ func newFakeUnifi(t *testing.T) *fakeUnifi {
 		f.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: s, Path: "/"})
 		w.Header().Set("x-csrf-token", "csrf-"+s)
-		w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{}`))
 	})
 	mux.HandleFunc("GET /proxy/users/api/v2/user/self", func(w http.ResponseWriter, r *http.Request) {
 		if auth(w, r) {
-			w.Write([]byte(`{"code":1,"data":{"unique_id":"id-svc"}}`))
+			_, _ = w.Write([]byte(`{"code":1,"data":{"unique_id":"id-svc"}}`))
 		}
 	})
 	mux.HandleFunc("GET /proxy/users/api/v2/users/search", func(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +87,7 @@ func newFakeUnifi(t *testing.T) *fakeUnifi {
 			f.mu.Lock()
 			f.searches++
 			f.mu.Unlock()
-			json.NewEncoder(w).Encode(map[string]any{"code": 1, "data": f.users})
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 1, "data": f.users})
 		}
 	})
 	mux.HandleFunc("PUT /proxy/users/api/v2/user/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +95,7 @@ func newFakeUnifi(t *testing.T) *fakeUnifi {
 			return
 		}
 		var b map[string]any
-		json.NewDecoder(r.Body).Decode(&b)
+		_ = json.NewDecoder(r.Body).Decode(&b)
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.putStatus != 200 {
@@ -104,7 +104,7 @@ func newFakeUnifi(t *testing.T) *fakeUnifi {
 		}
 		f.puts = append(f.puts, b)
 		f.putIDs = append(f.putIDs, r.PathValue("id"))
-		w.Write([]byte(`{"code":1}`))
+		_, _ = w.Write([]byte(`{"code":1}`))
 	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -125,7 +125,7 @@ func newFakeSMTP(t *testing.T) *fakeSMTP {
 		t.Fatal(err)
 	}
 	s := &fakeSMTP{ln: ln}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -139,9 +139,9 @@ func newFakeSMTP(t *testing.T) *fakeSMTP {
 }
 
 func (s *fakeSMTP) serve(c net.Conn) {
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	r := bufio.NewReader(c)
-	fmt.Fprint(c, "220 fake ESMTP\r\n")
+	_, _ = fmt.Fprint(c, "220 fake ESMTP\r\n")
 	var m smtpMsg
 	for {
 		l, err := r.ReadString('\n')
@@ -151,15 +151,15 @@ func (s *fakeSMTP) serve(c net.Conn) {
 		u := strings.ToUpper(strings.TrimSpace(l))
 		switch {
 		case strings.HasPrefix(u, "EHLO"), strings.HasPrefix(u, "HELO"):
-			fmt.Fprint(c, "250 fake\r\n")
+			_, _ = fmt.Fprint(c, "250 fake\r\n")
 		case strings.HasPrefix(u, "MAIL FROM:"):
 			m.From = strings.TrimSpace(l[10:])
-			fmt.Fprint(c, "250 ok\r\n")
+			_, _ = fmt.Fprint(c, "250 ok\r\n")
 		case strings.HasPrefix(u, "RCPT TO:"):
 			m.To = strings.TrimSpace(l[8:])
-			fmt.Fprint(c, "250 ok\r\n")
+			_, _ = fmt.Fprint(c, "250 ok\r\n")
 		case u == "DATA":
-			fmt.Fprint(c, "354 go\r\n")
+			_, _ = fmt.Fprint(c, "354 go\r\n")
 			var b bytes.Buffer
 			for {
 				d, err := r.ReadString('\n')
@@ -175,12 +175,12 @@ func (s *fakeSMTP) serve(c net.Conn) {
 			s.mu.Lock()
 			s.msgs = append(s.msgs, m)
 			s.mu.Unlock()
-			fmt.Fprint(c, "250 queued\r\n")
+			_, _ = fmt.Fprint(c, "250 queued\r\n")
 		case u == "QUIT":
-			fmt.Fprint(c, "221 bye\r\n")
+			_, _ = fmt.Fprint(c, "221 bye\r\n")
 			return
 		default:
-			fmt.Fprint(c, "250 ok\r\n")
+			_, _ = fmt.Fprint(c, "250 ok\r\n")
 		}
 	}
 }
@@ -205,7 +205,7 @@ func newEnv(t *testing.T, mod func(*Config)) *env {
 	e := &env{t: t, uni: newFakeUnifi(t), smtp: newFakeSMTP(t), logs: &bytes.Buffer{}}
 	host, port, _ := net.SplitHostPort(e.smtp.ln.Addr().String())
 	var p int
-	fmt.Sscan(port, &p)
+	_, _ = fmt.Sscan(port, &p)
 	e.cfg = &Config{UnifiURL: e.uni.srv.URL, UnifiUser: "svc", UnifiPass: "svcpass",
 		SMTPHost: host, SMTPPort: p, SMTPMode: "plain", SMTPFrom: "no-reply@example.org", SMTPFromName: "Reset",
 		PublicURL: "http://127.0.0.1:8080", Lang: "de", TokenTTL: 15 * time.Minute,
@@ -251,7 +251,7 @@ func (c *client) get(path string) (int, string, http.Header) {
 	if err != nil {
 		c.e.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b), resp.Header
 }
@@ -261,7 +261,7 @@ func (c *client) post(path string, v url.Values) (int, string) {
 	if err != nil {
 		c.e.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
 }

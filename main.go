@@ -35,6 +35,9 @@ func main() {
 	if len(cfg.TrustedProxies) == 0 {
 		log.Warn("config", "event", "no_trusted_proxies", "hint", "X-Forwarded-For is ignored; behind a reverse proxy every client shares the proxy's rate limit")
 	}
+	if len(cfg.AllowedRoles) == 0 {
+		log.Warn("config", "event", "no_allowed_roles", "hint", "any custom role qualifies, and custom roles can carry admin rights; set ALLOWED_ROLES")
+	}
 	if cfg.UnifiInsecure {
 		log.Warn("config", "event", "unifi_tls_verification_disabled", "hint", "prefer UNIFI_CA_FILE")
 	}
@@ -72,7 +75,7 @@ func healthcheck() int {
 	if err != nil {
 		return 1
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return 1
 	}
