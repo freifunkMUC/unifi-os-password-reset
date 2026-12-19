@@ -1,7 +1,7 @@
 # Example only: adjust image tag, URLs and secret files. Secrets are files, never environment values.
 services:
   password-reset:
-    image: ghcr.io/freifunkmuc/unifi-os-password-reset:main # better: pin the digest
+    image: ghcr.io/freifunkmuc/unifi-os-password-reset:main@sha256:cd90fad08242b4d7aeaf92a5f5a390eb924a6da78c50ad5b1ab753fb1c83f55a # better: pin the digest
     stop_grace_period: 30s
     restart: unless-stopped
     read_only: true
