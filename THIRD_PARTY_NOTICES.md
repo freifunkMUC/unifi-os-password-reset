@@ -6,8 +6,8 @@ This project is licensed under the MIT License (see `LICENSE`). It has no third-
 | --- | --- | --- |
 | Go standard library | compiled into the binary | BSD-3-Clause (full text below) |
 | Bootstrap (CSS only) | `templates/bootstrap.min.css`, embedded in the binary and served at `/bootstrap.min.css` | MIT (full text below) |
-| `gcr.io/distroless/static` (`static-debian12`, `nonroot`) | base of the container image | Apache-2.0 for the distroless build files (https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE) |
-| Debian packages in that base image: `base-files`, `netbase`, `tzdata`, `ca-certificates` | files in the image (tzdata, CA bundle, `/etc` basics) | their own licenses; the Mozilla CA bundle in `ca-certificates` is MPL-2.0; the texts are in the image under `/usr/share/doc/<package>/copyright` |
+| `gcr.io/distroless/static` (`static-debian13`, `nonroot`) | base of the container image | Apache-2.0 for the distroless build files (https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE) |
+| Debian packages in that base image: `base-files`, `netbase`, `media-types`, `tzdata`, `tzdata-legacy`, `ca-certificates` | files in the image (tzdata, CA bundle, `/etc` basics) | their own licenses; the Mozilla CA bundle in `ca-certificates` is MPL-2.0; the texts are in the image under `/usr/share/doc/<package>/copyright` |
 
 The image also contains `/licenses/` with this file, `LICENSE` and the Go license text.
 
